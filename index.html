@@ -162,6 +162,12 @@
   .bigtitle b{ color:var(--cyan); }
   .tagline{ color:var(--dim); font-size:15px; margin-bottom:26px; }
   .modes{ display:flex; gap:12px; justify-content:center; margin-bottom:24px; flex-wrap:wrap; }
+  .modes[hidden]{ display:none; }
+  #diffRow .modebtn{ min-width:120px; flex:1 1 120px; padding:14px 10px; }
+  .diffback{
+    flex-basis:100%; color:var(--dim); font-size:13px; padding:4px;
+  }
+  .diffback:hover{ color:var(--text); }
   .modebtn{
     flex:1; min-width:180px; border:1px solid var(--line); border-radius:14px; padding:18px 16px;
     background:var(--panel-2); transition:all .18s; text-align:center;
@@ -217,7 +223,7 @@
     <div class="card">
       <div class="bigtitle"><b>Graph</b>War</div>
       <div class="tagline">Artillery for mathematicians — write a function, watch it fly.</div>
-      <div class="modes">
+      <div class="modes" id="modeRow">
         <button class="modebtn" id="modeAI">
           <span class="mico ico-slot" data-ico="robot"></span>
           <span class="mname">vs Computer</span>
@@ -228,6 +234,18 @@
           <span class="mname">Two Players</span>
           <div class="mdesc">Hotseat duel on one keyboard</div>
         </button>
+      </div>
+      <div class="modes" id="diffRow" hidden>
+        <button class="modebtn" data-diff="easy">
+          <span class="mname">Easy</span>
+        </button>
+        <button class="modebtn" data-diff="medium">
+          <span class="mname">Medium</span>
+        </button>
+        <button class="modebtn" data-diff="hard">
+          <span class="mname">Hard</span>
+        </button>
+        <button class="diffback" id="diffBack">← back</button>
       </div>
       <div class="howto">
         Your shot starts at your glowing soldier and traces <code>y = f(x)</code>.
@@ -683,13 +701,36 @@ function aiRank(shooter, dir, obstacles, soldiers, opts){
   return ranked;
 }
 
-function aiPick(shooter, dir, obstacles, soldiers, opts, rng){
-  rng=rng||Math.random;
+/** level: 'easy' | 'medium' | 'hard' (default).
+ *  Hard picks near the top of the ranking. Medium digs deeper and sometimes
+ *  tilts its aim. Easy usually fires mid-pack junk with a real wobble — but
+ *  ~30% of the time it takes a genuine shot, so it still wins eventually. */
+function aiPick(shooter, dir, obstacles, soldiers, opts, rng, level){
+  rng=rng||Math.random; level=level||'hard';
   const ranked=aiRank(shooter, dir, obstacles, soldiers, opts);
   if(!ranked.length) return 'x/4';
-  // usually the best shot, sometimes 2nd–4th — keeps the bot beatable
-  const i=Math.min(ranked.length-1, Math.floor(rng()*rng()*4));
-  return ranked[i].src;
+  let i, wobble=0;
+  if(level==='hard'){
+    i=Math.floor(rng()*rng()*4);
+  }else if(level==='medium'){
+    i=Math.floor(rng()*rng()*10);
+    if(rng()<0.35) wobble=0.12;
+  }else{
+    if(rng()<0.35){                       // a genuine attempt — these land
+      i=Math.floor(rng()*3);
+      if(rng()<0.5) wobble=0.1;
+    }else{                                // mid-pack junk with shaky aim
+      i=3+Math.floor(rng()*Math.max(1, ranked.length*0.6));
+      wobble=0.35;
+    }
+  }
+  i=Math.min(ranked.length-1, i);
+  let src=ranked[i].src;
+  if(wobble){
+    const c=(rng()*2-1)*wobble;
+    if(Math.abs(c)>0.02) src=joinTerms([src, `${fmtNum(c)}x`]);
+  }
+  return src;
 }
 
 if(typeof module!=='undefined' && module.exports){
@@ -732,6 +773,7 @@ const turnLabel=document.getElementById('turnLabel');
 
 /* ---------- state ---------- */
 let mode='ai';                 // 'ai' | '2p'
+let aiLevel='medium';          // 'easy' | 'medium' | 'hard'
 let state='menu';              // 'menu' | 'aim' | 'firing' | 'over'
 let teams=[], obstacles=[], soldiers=[];
 let current={team:0, idx:0};
@@ -1187,7 +1229,7 @@ function aiTurn(){
   refreshControls();
   setTimeout(()=>{
     if(state!=='aim') return;
-    const pick=aiPick(shooter(), shootDir(), obstacles, soldiers, powerOpts(armed[current.team]));
+    const pick=aiPick(shooter(), shootDir(), obstacles, soldiers, powerOpts(armed[current.team]), Math.random, aiLevel);
     let i=0;
     fnInput.value='';
     const typer=setInterval(()=>{
@@ -1603,12 +1645,25 @@ fnInput.addEventListener('keydown',e=>{
   }
 });
 fireBtn.addEventListener('click',()=>{ audio(); fire(fnInput.value); });
-document.getElementById('modeAI').addEventListener('click',()=>{ audio(); startGame('ai'); });
+const modeRow=document.getElementById('modeRow'), diffRow=document.getElementById('diffRow');
+document.getElementById('modeAI').addEventListener('click',()=>{
+  audio();
+  modeRow.hidden=true; diffRow.hidden=false;
+});
+document.getElementById('diffBack').addEventListener('click',()=>{
+  modeRow.hidden=false; diffRow.hidden=true;
+});
+diffRow.querySelectorAll('[data-diff]').forEach(b=>b.addEventListener('click',()=>{
+  audio();
+  aiLevel=b.dataset.diff;
+  startGame('ai');
+}));
 document.getElementById('mode2P').addEventListener('click',()=>{ audio(); startGame('2p'); });
 document.getElementById('againBtn').addEventListener('click',()=>startGame(mode));
 document.getElementById('menuBtn').addEventListener('click',()=>{
   document.getElementById('winOverlay').hidden=true;
   document.getElementById('menuOverlay').hidden=false;
+  modeRow.hidden=false; diffRow.hidden=true;
   state='menu'; refreshControls(); turnLabel.textContent='—';
 });
 document.getElementById('newBtn').addEventListener('click',()=>{ if(state!=='menu') startGame(mode); });
